@@ -7,6 +7,7 @@ export default defineConfig({
     proxy: {
       '/documents': 'http://localhost:3001',
       '/chat': 'http://localhost:3001',
+      '/chats': 'http://localhost:3001',
       '/health': 'http://localhost:3001',
     },
   },

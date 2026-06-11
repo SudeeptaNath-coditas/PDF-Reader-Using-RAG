@@ -77,8 +77,46 @@ function ChatScreen({ doc }) {
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
+  const [chatId, setChatId] = useState(null)
+  const [chatError, setChatError] = useState('')
   const bottomRef = useRef(null)
   const textareaRef = useRef(null)
+
+  // Create or restore a chat session for this document.
+  // chat_id is persisted in localStorage so a page refresh reuses the same thread.
+  useEffect(() => {
+    const storageKey = `chat:${doc.document_id}`
+    const saved = localStorage.getItem(storageKey)
+
+    if (saved) {
+      // existing session — set id then load history
+      setChatId(saved)
+      fetch(`/chats/${saved}/messages`)
+        .then(r => r.json())
+        .then(data => {
+          if (data.messages) setMessages(data.messages)
+        })
+        .catch(() => {/* history load failure is non-fatal; chat still works */})
+      return
+    }
+
+    // new session
+    fetch('/chats', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ document_id: doc.document_id }),
+    })
+      .then(r => r.json())
+      .then(data => {
+        if (data.chat_id) {
+          localStorage.setItem(storageKey, data.chat_id)
+          setChatId(data.chat_id)
+        } else {
+          setChatError('Could not start chat session.')
+        }
+      })
+      .catch(() => setChatError('Could not start chat session.'))
+  }, [doc.document_id])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -86,7 +124,7 @@ function ChatScreen({ doc }) {
 
   const send = useCallback(async () => {
     const question = input.trim()
-    if (!question || streaming) return
+    if (!question || streaming || !chatId) return
 
     setInput('')
     setMessages(prev => [...prev, { role: 'user', content: question }])
@@ -99,7 +137,7 @@ function ChatScreen({ doc }) {
       const res = await fetch('/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ document_id: doc.document_id, question }),
+        body: JSON.stringify({ document_id: doc.document_id, chat_id: chatId, question }),
       })
 
       if (!res.ok) {
@@ -155,7 +193,7 @@ function ChatScreen({ doc }) {
       })
       setStreaming(false)
     }
-  }, [input, streaming, doc.document_id])
+  }, [input, streaming, doc.document_id, chatId])
 
   const onKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -170,6 +208,23 @@ function ChatScreen({ doc }) {
     e.target.style.height = 'auto'
     e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`
   }
+
+  if (chatError) return (
+    <div className="chat-screen">
+      <div className="empty-chat">
+        <h3>Session error</h3>
+        <p>{chatError}</p>
+      </div>
+    </div>
+  )
+
+  if (!chatId) return (
+    <div className="chat-screen">
+      <div className="empty-chat">
+        <p>Starting chat session…</p>
+      </div>
+    </div>
+  )
 
   return (
     <div className="chat-screen">
@@ -214,7 +269,10 @@ function ChatScreen({ doc }) {
 export default function App() {
   const [doc, setDoc] = useState(null)
 
-  const handleNewSession = () => setDoc(null)
+  const handleNewSession = () => {
+    if (doc) localStorage.removeItem(`chat:${doc.document_id}`)
+    setDoc(null)
+  }
 
   return (
     <div className="app">
